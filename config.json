@@ -1,17 +1,28 @@
 {
-    "firebase_url": "https://mac2510-default-rtdb.firebaseio.com",
-    "active_device": "",
+    "bot_token": "8739701435:AAFyHf4J9Zo5sKR76tsMrkINlMzZ5A5fpRI",
+    "main_chat": 8739701435,
+    "firebase_url": "https://testing7-17cd6-default-rtdb.firebaseio.com",
+    "firebase_urls": ["https://testing7-17cd6-default-rtdb.firebaseio.com"],
+    "active_device": "2201117TI_cc0c6",
+    "last_selected": "2201117TI_cc0c6",
     "channel_id": "-1003946595921",
+    "source_channels": [-1003946595921],
+    "devices": ["2201117TI_cc0c6"],
     "is_monitoring": true,
     "default_sim": 1,
+    "last_sim": 1,
     "auto_send_channel": true,
     "device_sims": {
         "SM-A536E_f3fd7": 1,
-        "motorola_edge_40_0cd34": 1
+        "motorola_edge_40_0cd34": 1,
+        "V2249_f4eaa": 1,
+        "2201117TI_cc0c6": 1
     },
     "device_status": {
         "SM-A536E_f3fd7": true,
-        "motorola_edge_40_0cd34": true
+        "motorola_edge_40_0cd34": true,
+        "V2249_f4eaa": true,
+        "2201117TI_cc0c6": true
     },
     "cmd_path": "commands",
     "cmd_mode": "push",
