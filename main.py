@@ -193,38 +193,58 @@ def deselect():
 def parse_sms_from_channel_text(text):
     if not text:
         return None, None
-    t = str(text).replace("\r", "")
+    t = str(text).replace("\r", "").strip()
+
+    # Ignore if text is already a bot status reply (e.g. QUEUED TO FIREBASE or Pushed to Firebase)
+    if "QUEUED TO FIREBASE" in t or "Pushed to Firebase" in t or "SENT TO FIREBASE" in t or "Parse fail" in t:
+        return None, None
 
     cut = re.split(r'\n\s*(?:📋\s*)?One[\s-]?tap\s*copy\s*:', t, flags=re.I)[0]
 
     num = None
-    m = re.search(r'To(?:\s*\(Tap to copy\))?\s*:\s*\n?\s*([+\d][\d\s\-]{6,18})', cut, re.I)
-    if not m:
-        m = re.search(r'(?:to|number|phone|mobile|target)\s*[:=]\s*\n?\s*([+\d][\d\s\-]{6,18})', cut, re.I)
-    if m:
-        num = re.sub(r'[^\d+]', '', m.group(1))
-
     body = None
-    m2 = re.search(r'(?:Body|Message|Msg|Text)(?:\s*\(Tap to copy\))?\s*:\s*\n?\s*(.+)', cut, re.I | re.S)
+
+    # Pattern 1: To (Tap to copy): ... Body (Tap to copy): ...
+    m1_to = re.search(r'(?:To|Target|Number|Phone|Mobile|Receiver)(?:\s*\(Tap to copy\))?\s*[:=]?\s*\n?\s*([+\d][\d\s\-]{6,18})', cut, re.I)
+    m1_body = re.search(r'(?:Body|Message|Msg|Text|SMS)(?:\s*\(Tap to copy\))?\s*[:=]?\s*\n?\s*([\s\S]+?)(?:\n\s*\n|\n📱|\n📋|\n⚡|\Z)', cut, re.I)
+
+    if m1_to and m1_body:
+        num = re.sub(r'[^\d+]', '', m1_to.group(1))
+        b_raw = m1_body.group(1).strip()
+        b_lines = []
+        for line in b_raw.split("\n"):
+            line_str = line.strip()
+            if re.match(r'^(?:To|Target|Number|Phone|Pushed|QUEUED|📱|⚡|📋)\b', line_str, re.I):
+                break
+            b_lines.append(line_str)
+        body = " ".join(b_lines).strip()
+        if num and body:
+            return num, body
+
+    # Pattern 2: Regex for "8356894086 | paydeviceverify..." or "8356894086 : paydeviceverify..."
+    m2 = re.search(r'^\s*([+\d][\d\s\-]{6,18})\s*[|:=]\s*(.+)$', cut, re.M | re.S)
     if m2:
-        body = re.sub(r'\s*\n\s*', ' ', m2.group(1)).strip()
+        n = re.sub(r'[^\d+]', '', m2.group(1))
+        b = m2.group(2).strip()
+        if len(n) >= 8 and b:
+            return n, b
 
-    if num and body:
-        return num, body
+    # Pattern 3: Line-by-line fallback extraction
+    lines = [l.strip() for l in cut.split("\n") if l.strip()]
+    extracted_num = None
+    extracted_body_lines = []
 
-    m3 = re.search(r'^\s*([+\d][\d\s\-]{6,18})\s*\|\s*(.+)$', t, re.M | re.S)
-    if m3:
-        return re.sub(r'[^\d+]', '', m3.group(1)), re.sub(r'\s*\n\s*', ' ', m3.group(2)).strip()
+    for line in lines:
+        if re.match(r'^(?:QUEUED|Pushed|Intercepted|Forwarded|Master_upi|⚡|📱|📋)', line, re.I):
+            continue
+        num_m = re.search(r'^\+?(\d{8,15})$', line)
+        if num_m and not extracted_num:
+            extracted_num = num_m.group(1)
+        elif not re.match(r'^(?:To|Body|Target|Message)\s*\(', line, re.I):
+            extracted_body_lines.append(line)
 
-    m4 = re.match(r'^\s*([+\d][\d\s\-]{6,18})\s*[:=]\s*(.+)$', t, re.S)
-    if m4:
-        return re.sub(r'[^\d+]', '', m4.group(1)), re.sub(r'\s*\n\s*', ' ', m4.group(2)).strip()
-
-    parts = t.strip().split(maxsplit=1)
-    if len(parts) >= 2:
-        p = re.sub(r'[^\d+]', '', parts[0])
-        if len(p) >= 8:
-            return p, re.sub(r'\s*\n\s*', ' ', parts[1]).strip()
+    if extracted_num and extracted_body_lines:
+        return extracted_num, " ".join(extracted_body_lines).strip()
 
     return None, None
 
@@ -535,24 +555,38 @@ def cmd_devices(message):
 
 
 # ------------------------------------------------------------
-# AUTO CHANNEL
+# AUTO CHANNEL & MESSAGE LISTENERS
 # ------------------------------------------------------------
+processed_auto_msgs = set()
+
 @bot.channel_post_handler(func=lambda m: True)
 def on_channel_post(message):
     threading.Thread(target=process_auto, args=(message,), daemon=True).start()
 
 
-@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup"))
+@bot.edited_channel_post_handler(func=lambda m: True)
+def on_edited_channel_post(message):
+    threading.Thread(target=process_auto, args=(message,), daemon=True).start()
+
+
+@bot.message_handler(func=lambda m: True)
 def on_group_msg(message):
+    if message.text and not message.text.startswith("/"):
+        threading.Thread(target=process_auto, args=(message,), daemon=True).start()
+
+
+@bot.edited_message_handler(func=lambda m: True)
+def on_edited_msg(message):
     if message.text and not message.text.startswith("/"):
         threading.Thread(target=process_auto, args=(message,), daemon=True).start()
 
 
 def process_auto(message):
     try:
-        if not base_url():
-            auto_reply(message, "⚠️ Firebase URL set nahi hai.")
+        msg_key = (message.chat.id, message.message_id)
+        if msg_key in processed_auto_msgs:
             return
+
         txt = getattr(message, "text", None) or getattr(message, "caption", None)
         if not txt:
             return
@@ -560,7 +594,14 @@ def process_auto(message):
         num, body = parse_sms_from_channel_text(txt)
         print(f"[auto] num={num} body={(body or '')[:60]}")
         if not num or not body:
-            auto_reply(message, f"⚠️ <b>Parse fail</b>\n<code>{esc(txt[:200])}</code>")
+            return
+
+        processed_auto_msgs.add(msg_key)
+        if len(processed_auto_msgs) > 1000:
+            processed_auto_msgs.clear()
+
+        if not base_url():
+            auto_reply(message, "⚠️ Firebase URL set nahi hai. Use <code>/setfirebase &lt;url&gt;</code>")
             return
 
         dev, sim = selected_pair()
