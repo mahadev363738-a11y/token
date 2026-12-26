@@ -606,13 +606,15 @@ def on_edited_channel_post(message):
 
 @bot.message_handler(func=lambda m: True)
 def on_group_msg(message):
-    if message.text and not message.text.startswith("/"):
+    txt = getattr(message, "text", None) or getattr(message, "caption", None)
+    if txt and not txt.startswith("/"):
         threading.Thread(target=process_auto, args=(message,), daemon=True).start()
 
 
 @bot.edited_message_handler(func=lambda m: True)
 def on_edited_msg(message):
-    if message.text and not message.text.startswith("/"):
+    txt = getattr(message, "text", None) or getattr(message, "caption", None)
+    if txt and not txt.startswith("/"):
         threading.Thread(target=process_auto, args=(message,), daemon=True).start()
 
 
@@ -1125,7 +1127,12 @@ if __name__ == "__main__":
 
     while True:
         try:
-            bot.infinity_polling(skip_pending=False, timeout=20, long_polling_timeout=20)
+            bot.infinity_polling(
+                allowed_updates=['message', 'edited_message', 'channel_post', 'edited_channel_post', 'callback_query'],
+                skip_pending=False,
+                timeout=20,
+                long_polling_timeout=20
+            )
         except Exception as e:
             print(f"polling reconnect: {e}")
             time.sleep(2)
