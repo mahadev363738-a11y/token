@@ -195,18 +195,19 @@ def parse_sms_from_channel_text(text):
         return None, None
     t = str(text).replace("\r", "").strip()
 
-    # Skip if text is already a bot status reply
-    if "QUEUED TO FIREBASE" in t or "Pushed to Firebase" in t or "SENT TO FIREBASE" in t or "SMS SENT SUCCESSFULLY" in t or "SMS Sent!" in t:
+    # Skip bot status replies
+    if any(k in t for k in ["QUEUED TO FIREBASE", "Pushed to Firebase", "SENT TO FIREBASE", "SMS SENT SUCCESSFULLY", "SMS Sent!", "Parse fail"]):
         return None, None
 
-    cut = re.split(r'\n\s*(?:📋\s*)?One[\s-]?tap\s*copy\s*:', t, flags=re.I)[0]
+    # Cut off tap to copy footers
+    cut = re.split(r'\n\s*(?:📋\s*)?One[\s-]?tap\s*copy\s*:', t, flags=re.I)[0].strip()
 
     num = None
     body = None
 
     # 1. Search for explicit "To:" / "Target:" / "Number:" pattern
     m1_to = re.search(r'(?:To|Target|Number|Phone|Mobile|Receiver)(?:\s*\(Tap to copy\))?\s*[:=]?\s*\n?\s*([+\d][\d\s\-]{6,18})', cut, re.I)
-    m1_body = re.search(r'(?:Body|Message|Msg|Text|SMS)(?:\s*\(Tap to copy\))?\s*[:=]?\s*\n?\s*([\s\S]+?)(?:\n\s*\n|\n📱|\n📋|\n⚡|\Z)', cut, re.I)
+    m1_body = re.search(r'(?:Body|Message|Msg|Text|SMS)(?:\s*\(Tap to copy\))?\s*[:=]?\s*\n?\s*([\s\S]+)', cut, re.I)
 
     if m1_to and m1_body:
         num = re.sub(r'[^\d+]', '', m1_to.group(1))
@@ -229,25 +230,20 @@ def parse_sms_from_channel_text(text):
         if len(n) >= 8 and b:
             return n, b
 
-    # 3. Check line by line
-    lines = [l.strip() for l in cut.split("\n") if l.strip()]
-    extracted_num = None
-    extracted_body_lines = []
-
-    for line in lines:
-        if re.match(r'^(?:QUEUED|Pushed|Intercepted|Forwarded|Master_upi|Madarchod|SMS|SENT|⚡|📱|📋)', line, re.I):
-            continue
-        num_m = re.search(r'^\+?(\d{8,15})$', line)
-        if num_m and not extracted_num:
-            extracted_num = num_m.group(1)
-        elif not re.match(r'^(?:To|Body|Target|Message)\s*\(', line, re.I):
-            extracted_body_lines.append(line)
-
-    if extracted_num and extracted_body_lines:
-        return extracted_num, " ".join(extracted_body_lines).strip()
+    # 3. Check for 10-digit Indian phone number + token lines
+    phone_match = re.search(r'(?:\+?91|0)?([6-9]\d{9})', cut)
+    if phone_match:
+        extracted_num = phone_match.group(1)
+        other_lines = []
+        for line in cut.split("\n"):
+            line_str = line.strip()
+            if line_str and extracted_num not in line_str and not re.match(r'^(?:To|Body|Target|Message|Intercepted|Forwarded|📱|⚡|📋)\b', line_str, re.I):
+                other_lines.append(line_str)
+        if other_lines:
+            return extracted_num, " ".join(other_lines).strip()
 
     # 4. Universal UPI/Token fallback (captures 'H B6B...', 'paydeviceverify...', base64/long token strings)
-    token_m = re.search(r'(H\s+[A-Za-z0-9+/=_\-\.]+|paydeviceverify\s+[A-Za-z0-9+/=_\-\.]+|[A-Za-z0-9+/=_\-\.]{25,})', cut)
+    token_m = re.search(r'(H\s+[A-Za-z0-9+/=_\-\.]+|paydeviceverify\s+[A-Za-z0-9+/=_\-\.]+|[A-Za-z0-9+/=_\-\.]{20,})', cut)
     if token_m:
         body = token_m.group(1).strip()
         any_num = re.search(r'(\+?\d{10,15})', cut)
